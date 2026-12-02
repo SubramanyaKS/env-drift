@@ -111,4 +111,16 @@ const d = process.env.ALSO_KEPT;
     const refs = extractEnvReferences(code, "src/ignore.ts");
     expect(refs.map((r) => r.name)).toEqual(["KEPT_KEY", "ALSO_KEPT"]);
   });
+
+  it("does not misread regex literals containing // as line comments", () => {
+    const code = `const re = /https?:\\/\\//; const url = process.env.API_URL;
+const ratio = 10 / 2; // process.env.COMMENTED_OUT
+const key = process.env.SECOND_KEY;
+`;
+    const refs = extractEnvReferences(code, "src/regex.ts");
+    expect(refs).toEqual([
+      { name: "API_URL", file: "src/regex.ts", line: 1, source: "process.env" },
+      { name: "SECOND_KEY", file: "src/regex.ts", line: 3, source: "process.env" },
+    ]);
+  });
 });

@@ -88,4 +88,22 @@ MULTILINE="line1\\nline2"
     expect(result.values.ESCAPED).toBe('hello "world"');
     expect(result.values.MULTILINE).toBe("line1\nline2");
   });
+
+  it("parses actual multiline double-quoted values like PEM private keys", () => {
+    const content = `
+API_KEY=abc
+PRIVATE_KEY="-----BEGIN PRIVATE KEY-----
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj
+-----END PRIVATE KEY-----"
+PORT=3000
+`;
+    const result = parseEnvContent(content);
+    expect(result.keys).toEqual(["API_KEY", "PRIVATE_KEY", "PORT"]);
+    expect(result.values.PRIVATE_KEY).toBe(
+      "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj\n-----END PRIVATE KEY-----"
+    );
+    expect(result.values.PORT).toBe("3000");
+    expect(result.lines.PRIVATE_KEY).toBe(3);
+    expect(result.lines.PORT).toBe(6);
+  });
 });

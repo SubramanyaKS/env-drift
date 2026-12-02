@@ -1,5 +1,11 @@
+import { relative } from "node:path";
 import pc from "picocolors";
-import type { AuditResult, EnvReference } from "./types.js";
+import type {
+  AuditResult,
+  EnvDiffResult,
+  EnvReference,
+  WorkspaceAuditResult,
+} from "./types.js";
 
 function formatRefs(refs: EnvReference[] | undefined): string {
   if (!refs || refs.length === 0) return "";
@@ -13,18 +19,32 @@ function formatRefs(refs: EnvReference[] | undefined): string {
  * or real secrets committed in `.env.example`).
  * When no local `.env` file exists (e.g. in CI where `.env` is gitignored), `missingInEnv`
  * is skipped by default unless `requireEnvFile` is true.
+ * When `strict` is true, empty values, unused keys, and duplicate keys are also blocking.
  */
 export function hasBlockingIssues(
   result: AuditResult,
-  options: { requireEnvFile?: boolean } = {}
+  options: { requireEnvFile?: boolean; strict?: boolean } = {}
 ): boolean {
   const checkMissingInEnv = options.requireEnvFile ? true : result.envFileExists;
-  return (
+  const baseBlocking =
     (checkMissingInEnv && result.missingInEnv.length > 0) ||
     result.missingInExample.length > 0 ||
     result.secretExposures.length > 0 ||
-    result.exampleSecretLeaks.length > 0
-  );
+    result.exampleSecretLeaks.length > 0;
+
+  if (baseBlocking) return true;
+
+  if (options.strict) {
+    return (
+      result.emptyInEnv.length > 0 ||
+      result.unusedInEnv.length > 0 ||
+      result.unusedInExample.length > 0 ||
+      result.duplicateKeys.env.length > 0 ||
+      result.duplicateKeys.example.length > 0
+    );
+  }
+
+  return false;
 }
 
 /**
@@ -306,5 +326,119 @@ export function formatGitHubAnnotations(
     );
   }
 
+  return lines.join("\n");
+}
+
+/**
+ * Formats an EnvDiffResult into a colorized terminal report without ever printing secret values.
+ */
+export function formatDiffReport(diff: EnvDiffResult): string {
+  const lines: string[] = [];
+
+  lines.push("");
+  lines.push(
+    `${pc.bold(pc.cyan("env-drift diff"))} ${pc.dim(`— ${diff.fileA} ↔ ${diff.fileB}`)}`
+  );
+  lines.push("");
+
+  if (!diff.fileAExists) {
+    lines.push(pc.red(`✖ File not found: ${diff.fileA}`));
+  }
+  if (!diff.fileBExists) {
+    lines.push(pc.red(`✖ File not found: ${diff.fileB}`));
+  }
+  if (!diff.fileAExists || !diff.fileBExists) {
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  const totalIssues =
+    diff.onlyInA.length +
+    diff.onlyInB.length +
+    diff.emptyInA.length +
+    diff.emptyInB.length;
+
+  if (totalIssues === 0) {
+    lines.push(
+      pc.green(
+        `✔ No drift between ${diff.fileA} and ${diff.fileB} (${diff.inBoth.length} shared key${diff.inBoth.length === 1 ? "" : "s"}).`
+      )
+    );
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  if (diff.onlyInA.length > 0) {
+    lines.push(
+      pc.bold(pc.red(`✖ Only in ${diff.fileA} (missing in ${diff.fileB}) (${diff.onlyInA.length})`))
+    );
+    for (const key of diff.onlyInA) {
+      lines.push(`  ${pc.red("•")} ${key}`);
+    }
+    lines.push("");
+  }
+
+  if (diff.onlyInB.length > 0) {
+    lines.push(
+      pc.bold(pc.red(`✖ Only in ${diff.fileB} (missing in ${diff.fileA}) (${diff.onlyInB.length})`))
+    );
+    for (const key of diff.onlyInB) {
+      lines.push(`  ${pc.red("•")} ${key}`);
+    }
+    lines.push("");
+  }
+
+  if (diff.emptyInA.length > 0) {
+    lines.push(pc.bold(pc.yellow(`⚠ Empty in ${diff.fileA} (${diff.emptyInA.length})`)));
+    for (const key of diff.emptyInA) {
+      lines.push(`  ${pc.yellow("•")} ${key}`);
+    }
+    lines.push("");
+  }
+
+  if (diff.emptyInB.length > 0) {
+    lines.push(pc.bold(pc.yellow(`⚠ Empty in ${diff.fileB} (${diff.emptyInB.length})`)));
+    for (const key of diff.emptyInB) {
+      lines.push(`  ${pc.yellow("•")} ${key}`);
+    }
+    lines.push("");
+  }
+
+  lines.push(pc.dim(`Shared keys in both files: ${diff.inBoth.length}`));
+  lines.push("");
+  return lines.join("\n");
+}
+
+/**
+ * Formats a multi-workspace audit report.
+ */
+export function formatWorkspaceReport(
+  wsResult: WorkspaceAuditResult,
+  options: { envFile?: string; exampleFile?: string; ci?: boolean } = {}
+): string {
+  const lines: string[] = [];
+
+  lines.push("");
+  lines.push(
+    `${pc.bold(pc.cyan("env-drift workspaces"))} ${pc.dim(
+      `— audited ${wsResult.workspaces.length} workspace${wsResult.workspaces.length === 1 ? "" : "s"}`
+    )}`
+  );
+
+  if (wsResult.workspaces.length === 0) {
+    lines.push("");
+    lines.push(pc.yellow("⚠ No workspaces found in package.json or pnpm-workspace.yaml."));
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  for (const ws of wsResult.workspaces) {
+    const rel = relative(wsResult.rootDir, ws.path).replace(/\\/g, "/");
+    lines.push("");
+    lines.push(pc.bold(pc.white(`▸ ${ws.name}`)) + pc.dim(` (${rel})`));
+    lines.push(formatAuditReport(ws.result, options).trimEnd());
+  }
+
+  lines.push("");
   return lines.join("\n");
 }

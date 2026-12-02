@@ -148,4 +148,59 @@ describe("CLI end-to-end", () => {
     const code = runCli(["--dir", tempDir, "--ci", "--ignore", "CLI_IGNORED"]);
     expect(code).toBe(0);
   });
+
+  it("fails --ci --strict on empty values or unused keys", () => {
+    writeFileSync(join(tempDir, "src", "index.ts"), "export const a = process.env.API_KEY;\n");
+    writeFileSync(join(tempDir, ".env"), "API_KEY=\n");
+    writeFileSync(join(tempDir, ".env.example"), "API_KEY=\n");
+
+    expect(runCli(["--dir", tempDir, "--ci"])).toBe(0);
+    expect(runCli(["--dir", tempDir, "--ci", "--strict"])).toBe(1);
+  });
+
+  it("compares two env files with --diff and respects --ci", () => {
+    writeFileSync(join(tempDir, ".env.staging"), "A=1\nB=2\n");
+    writeFileSync(join(tempDir, ".env.production"), "A=1\nC=3\n");
+
+    const code = runCli([
+      "--dir",
+      tempDir,
+      "--diff",
+      ".env.staging",
+      ".env.production",
+      "--ci",
+      "--json",
+    ]);
+    expect(code).toBe(1);
+
+    const output = logSpy.mock.calls.map((c: unknown[]) => c[0]).join("\n");
+    const parsed = JSON.parse(output);
+    expect(parsed.onlyInA).toEqual(["B"]);
+    expect(parsed.onlyInB).toEqual(["C"]);
+  });
+
+  it("generates Zod schema with --schema", () => {
+    writeFileSync(join(tempDir, "src", "index.ts"), "export const url = process.env.API_URL;\n");
+    writeFileSync(join(tempDir, ".env.example"), "API_URL=\n");
+
+    const code = runCli(["--dir", tempDir, "--schema"]);
+    expect(code).toBe(0);
+
+    const schemaPath = join(tempDir, "env.schema.ts");
+    expect(existsSync(schemaPath)).toBe(true);
+    expect(readFileSync(schemaPath, "utf-8")).toContain("API_URL: z.string().url(),");
+  });
+
+  it("audits monorepo packages with --workspaces", () => {
+    writeFileSync(
+      join(tempDir, "package.json"),
+      JSON.stringify({ name: "mono", workspaces: ["apps/*"] })
+    );
+    mkdirSync(join(tempDir, "apps", "api", "src"), { recursive: true });
+    writeFileSync(join(tempDir, "apps", "api", "src", "index.ts"), "export const k = process.env.SECRET;\n");
+    writeFileSync(join(tempDir, "apps", "api", ".env.example"), "");
+
+    const code = runCli(["--dir", tempDir, "--workspaces", "--ci"]);
+    expect(code).toBe(1);
+  });
 });

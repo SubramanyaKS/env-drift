@@ -3,29 +3,33 @@ import type { ParsedEnvFile } from "./types.js";
 
 const ENV_LINE_REGEX = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
 
+function parseDoubleQuotedValue(raw: string): { value: string; closed: boolean } {
+  let result = "";
+  for (let i = 1; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (ch === "\\" && i + 1 < raw.length) {
+      const next = raw[i + 1]!;
+      if (next === "n") result += "\n";
+      else if (next === "r") result += "\r";
+      else if (next === "t") result += "\t";
+      else result += next;
+      i++;
+    } else if (ch === '"') {
+      return { value: result, closed: true };
+    } else {
+      result += ch;
+    }
+  }
+  return { value: result, closed: false };
+}
+
 function parseValue(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
 
   const quote = trimmed[0];
   if (quote === '"') {
-    let result = "";
-    for (let i = 1; i < trimmed.length; i++) {
-      const ch = trimmed[i]!;
-      if (ch === "\\" && i + 1 < trimmed.length) {
-        const next = trimmed[i + 1]!;
-        if (next === "n") result += "\n";
-        else if (next === "r") result += "\r";
-        else if (next === "t") result += "\t";
-        else result += next;
-        i++;
-      } else if (ch === '"') {
-        return result;
-      } else {
-        result += ch;
-      }
-    }
-    return result;
+    return parseDoubleQuotedValue(trimmed).value;
   }
 
   if (quote === "'") {
@@ -47,6 +51,7 @@ function parseValue(raw: string): string {
 
 /**
  * Parses the text contents of a .env file without external dependencies.
+ * Supports multiline double-quoted values (e.g. PEM private keys).
  */
 export function parseEnvContent(content: string): {
   keys: string[];
@@ -74,6 +79,8 @@ export function parseEnvContent(content: string): {
     const rawValue = match[2] ?? "";
     if (!key) continue;
 
+    const startLine = i + 1;
+
     if (seen.has(key)) {
       duplicateSet.add(key);
     } else {
@@ -81,8 +88,21 @@ export function parseEnvContent(content: string): {
       keys.push(key);
     }
 
-    values[key] = parseValue(rawValue);
-    keyLines[key] = i + 1;
+    const trimmedVal = rawValue.trimStart();
+    if (trimmedVal.startsWith('"')) {
+      let combined = trimmedVal;
+      let parsed = parseDoubleQuotedValue(combined);
+      while (!parsed.closed && i + 1 < lines.length) {
+        i++;
+        combined += `\n${lines[i]!}`;
+        parsed = parseDoubleQuotedValue(combined);
+      }
+      values[key] = parsed.value;
+    } else {
+      values[key] = parseValue(rawValue);
+    }
+
+    keyLines[key] = startLine;
   }
 
   return {

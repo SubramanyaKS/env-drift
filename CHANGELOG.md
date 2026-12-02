@@ -5,6 +5,19 @@ All notable changes to `@subramanyaks/env-drift` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-02
+
+### Added
+- **Multi-environment drift diffing (`--diff`):** Compare keys across two env files (e.g. `env-drift --diff .env.staging .env.production`) to surface keys only in one file and empty values without ever printing secret values. Supports `--ci`, `--strict`, and `--json`.
+- **Zod runtime validation schema generator (`--schema` / `--schema-out`):** Generates a starter `env.schema.ts` with inferred Zod validators (`z.string().url()` for `*_URL`, `z.coerce.number()` for `PORT`/`*_PORT`/`*_TIMEOUT`, `z.coerce.boolean()` for boolean flags, and `z.string().min(1)` by default).
+- **Monorepo / workspace auditing (`--workspaces`):** Automatically discovers workspaces from root `package.json` (`workspaces`) or `pnpm-workspace.yaml` and audits each package with a unified summary and combined `--ci` exit code.
+- **Strict CI mode (`--strict`):** Extends `--ci` (and `"strict": true` in `.envdriftrc.json`) to also fail on empty `.env` values, unused keys, and duplicate keys.
+- **New public API exports:** Exported `diffEnvFiles`, `hasDiffIssues`, `formatDiffReport`, `generateZodSchema`, `inferZodRule`, `writeZodSchema`, `discoverWorkspaces`, `auditWorkspaces`, `formatWorkspaceReport`, `EnvDiffResult`, `WorkspaceAuditItem`, and `WorkspaceAuditResult`.
+
+### Fixed
+- **Multiline quoted `.env` values:** `parseEnvContent()` now properly parses multiline double-quoted values such as PEM private keys while preserving accurate starting line numbers.
+- **Regex literal safety in scanner:** Replaced regex-based comment stripping with a single-pass lexer in `stripCommentsPreservingLines()` so regex literals containing `//` (e.g. `/https?:\/\//`) are never misread as line comments.
+
 ## [1.1.0] - 2026-11-26
 
 ### Added

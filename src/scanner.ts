@@ -31,18 +31,130 @@ export const DEFAULT_EXTENSIONS = new Set([
   ".astro",
 ]);
 
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "case",
+  "throw",
+  "in",
+  "of",
+  "typeof",
+  "void",
+  "delete",
+  "await",
+  "yield",
+  "else",
+  "do",
+]);
+
 /**
  * Strips JS/TS comments while preserving newline counts so line numbers remain exact.
+ * Safely skips string literals, template literals, and regex literals containing `//` or `/*`.
  */
 function stripCommentsPreservingLines(source: string): string {
-  // Matches: strings ("...", '...', `...`), block comments, or line comments
-  const tokenRegex =
-    /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g;
+  const out: string[] = [];
+  const len = source.length;
+  let i = 0;
+  let prevSignificant = "";
+  let prevWord = "";
 
-  return source.replace(tokenRegex, (match, stringLiteral: string | undefined) => {
-    if (stringLiteral) return match;
-    return match.replace(/[^\r\n]/g, " ");
-  });
+  while (i < len) {
+    const ch = source[i]!;
+    const next = i + 1 < len ? source[i + 1]! : "";
+
+    // String or template literal
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      out.push(ch);
+      i++;
+      while (i < len) {
+        const c = source[i]!;
+        out.push(c);
+        i++;
+        if (c === "\\" && i < len) {
+          out.push(source[i]!);
+          i++;
+        } else if (c === quote) {
+          break;
+        }
+      }
+      prevSignificant = quote;
+      prevWord = "";
+      continue;
+    }
+
+    // Line comment
+    if (ch === "/" && next === "/") {
+      out.push(" ", " ");
+      i += 2;
+      while (i < len && source[i] !== "\n" && source[i] !== "\r") {
+        out.push(" ");
+        i++;
+      }
+      continue;
+    }
+
+    // Block comment
+    if (ch === "/" && next === "*") {
+      out.push(" ", " ");
+      i += 2;
+      while (i < len) {
+        if (source[i] === "*" && i + 1 < len && source[i + 1] === "/") {
+          out.push(" ", " ");
+          i += 2;
+          break;
+        }
+        const c = source[i]!;
+        out.push(c === "\n" || c === "\r" ? c : " ");
+        i++;
+      }
+      continue;
+    }
+
+    // Regex literal (when `/` cannot be division)
+    if (
+      ch === "/" &&
+      (prevSignificant === "" ||
+        "=([{,;:!&|?+-*%^~<>".includes(prevSignificant) ||
+        REGEX_PRECEDING_KEYWORDS.has(prevWord))
+    ) {
+      out.push(ch);
+      i++;
+      let inCharClass = false;
+      while (i < len) {
+        const c = source[i]!;
+        out.push(c);
+        i++;
+        if (c === "\\" && i < len) {
+          out.push(source[i]!);
+          i++;
+        } else if (c === "[") {
+          inCharClass = true;
+        } else if (c === "]") {
+          inCharClass = false;
+        } else if (c === "/" && !inCharClass) {
+          break;
+        } else if (c === "\n" || c === "\r") {
+          break;
+        }
+      }
+      prevSignificant = "/";
+      prevWord = "";
+      continue;
+    }
+
+    out.push(ch);
+    if (!/\s/.test(ch)) {
+      if (/[A-Za-z0-9_$]/.test(ch)) {
+        prevWord = /[A-Za-z0-9_$]/.test(prevSignificant) ? prevWord + ch : ch;
+      } else {
+        prevWord = "";
+      }
+      prevSignificant = ch;
+    }
+    i++;
+  }
+
+  return out.join("");
 }
 
 function getLineNumber(source: string, index: number): number {

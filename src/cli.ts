@@ -6,13 +6,18 @@ import pc from "picocolors";
 import pkg from "../package.json" with { type: "json" };
 import { auditEnv } from "./analyzer.js";
 import { loadConfig } from "./config.js";
+import { diffEnvFiles, hasDiffIssues } from "./diff.js";
 import { syncEnvExample } from "./envParser.js";
 import {
   formatAuditReport,
+  formatDiffReport,
   formatGitHubAnnotations,
+  formatWorkspaceReport,
   hasBlockingIssues,
 } from "./reporter.js";
+import { writeZodSchema } from "./schemagen.js";
 import { writeEnvTypes } from "./typegen.js";
+import { auditWorkspaces } from "./workspaces.js";
 
 const VERSION = pkg.version;
 
@@ -21,6 +26,7 @@ ${pc.bold(pc.cyan("@subramanyaks/env-drift"))} v${VERSION} — Detect environmen
 
 ${pc.bold("Usage:")}
   npx @subramanyaks/env-drift [options]
+  npx @subramanyaks/env-drift --diff <fileA> <fileB> [options]
 
 ${pc.bold("Options:")}
   -d, --dir <path>          Project directory to scan (default: ".")
@@ -30,7 +36,12 @@ ${pc.bold("Options:")}
       --sync                Safely append missing keys to .env.example as KEY=
       --types               Generate env.d.ts for detected env variables
       --types-out <path>    Output path for --types (default: "env.d.ts")
-      --ci                  Exit with code 1 if missing vars or secret leaks are found
+      --schema              Generate Zod validation schema (env.schema.ts)
+      --schema-out <path>   Output path for --schema (default: "env.schema.ts")
+      --diff                Compare keys across two env files (e.g. --diff .env.staging .env.production)
+      --workspaces          Audit all monorepo workspaces (package.json / pnpm-workspace.yaml)
+      --ci                  Exit with code 1 if blocking issues are found
+      --strict              In --ci mode, also fail on empty values, unused keys, and duplicates
       --format <type>       Output format: text, json, or github (default: "text")
       --json                Output audit results as JSON (alias for --format json)
   -v, --version             Show version
@@ -39,6 +50,7 @@ ${pc.bold("Options:")}
 
 export function runCli(argv: string[] = process.argv.slice(2)): number {
   let values: Record<string, string | boolean | undefined>;
+  let positionals: string[];
 
   try {
     const parsed = parseArgs({
@@ -51,15 +63,22 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
         sync: { type: "boolean", default: false },
         types: { type: "boolean", default: false },
         "types-out": { type: "string" },
+        schema: { type: "boolean", default: false },
+        "schema-out": { type: "string" },
+        diff: { type: "boolean", default: false },
+        workspaces: { type: "boolean", default: false },
         ci: { type: "boolean", default: false },
+        strict: { type: "boolean", default: false },
         format: { type: "string" },
         json: { type: "boolean", default: false },
         version: { type: "boolean", short: "v", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
+      allowPositionals: true,
       strict: true,
     });
     values = parsed.values;
+    positionals = parsed.positionals;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(pc.red(`Error: ${msg}`));
@@ -107,6 +126,7 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
     typeof values.example === "string"
       ? values.example
       : (fileConfig.exampleFile ?? ".env.example");
+  const strict = Boolean(values.strict || fileConfig.strict);
 
   const cliIgnore =
     typeof values.ignore === "string"
@@ -117,6 +137,78 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
       : [];
   const mergedIgnore = [...(fileConfig.ignore ?? []), ...cliIgnore];
 
+  // Mode 1: Multi-env diff (--diff <fileA> <fileB>)
+  if (values.diff) {
+    if (positionals.length < 2) {
+      console.error(
+        pc.red("Error: --diff requires two file paths (e.g. `env-drift --diff .env.staging .env.production`).")
+      );
+      return 1;
+    }
+
+    const diffResult = diffEnvFiles(positionals[0]!, positionals[1]!, {
+      rootDir,
+      ignore: mergedIgnore.length > 0 ? mergedIgnore : undefined,
+    });
+
+    if (format === "json") {
+      console.log(JSON.stringify(diffResult, null, 2));
+    } else {
+      console.log(formatDiffReport(diffResult));
+    }
+
+    if (values.ci && hasDiffIssues(diffResult, { strict })) {
+      return 1;
+    }
+    return 0;
+  }
+
+  // Mode 2: Monorepo workspaces (--workspaces)
+  if (values.workspaces) {
+    const wsResult = auditWorkspaces(rootDir, {
+      envFile,
+      exampleFile,
+      ignore: mergedIgnore.length > 0 ? mergedIgnore : undefined,
+      ignoreDirs: fileConfig.ignoreDirs,
+      publicPrefixes: fileConfig.publicPrefixes,
+      sensitiveKeywords: fileConfig.sensitiveKeywords,
+    });
+
+    if (format === "json") {
+      console.log(JSON.stringify(wsResult, null, 2));
+    } else if (format === "github") {
+      const blocks = wsResult.workspaces
+        .map((ws) =>
+          formatGitHubAnnotations(ws.result, {
+            envFile: envFile ?? ".env",
+            exampleFile,
+            ci: Boolean(values.ci),
+          })
+        )
+        .filter(Boolean);
+      if (blocks.length > 0) {
+        console.log(blocks.join("\n"));
+      }
+    } else {
+      console.log(
+        formatWorkspaceReport(wsResult, {
+          envFile: envFile ?? ".env",
+          exampleFile,
+          ci: Boolean(values.ci),
+        })
+      );
+    }
+
+    if (
+      values.ci &&
+      wsResult.workspaces.some((ws) => hasBlockingIssues(ws.result, { strict }))
+    ) {
+      return 1;
+    }
+    return 0;
+  }
+
+  // Mode 3: Standard single-project audit
   const result = auditEnv({
     rootDir,
     envFile,
@@ -153,6 +245,16 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
     }
   }
 
+  if (values.schema || typeof values["schema-out"] === "string") {
+    const outFile =
+      typeof values["schema-out"] === "string" ? values["schema-out"] : "env.schema.ts";
+    const outputPath = resolve(rootDir, outFile);
+    const generated = writeZodSchema(outputPath, result);
+    if (format === "text") {
+      console.log(pc.green(`✔ Generated ${outFile} (${generated.count} env var(s))`));
+    }
+  }
+
   if (format === "json") {
     console.log(JSON.stringify(result, null, 2));
   } else if (format === "github") {
@@ -174,7 +276,7 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
     );
   }
 
-  if (values.ci && hasBlockingIssues(result)) {
+  if (values.ci && hasBlockingIssues(result, { strict })) {
     return 1;
   }
 

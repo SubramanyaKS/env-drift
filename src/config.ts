@@ -31,6 +31,10 @@ function normalizeConfig(raw: unknown): EnvDriftConfig {
   const sensitiveKeywords = toStringArray(obj.sensitiveKeywords);
   if (sensitiveKeywords) config.sensitiveKeywords = sensitiveKeywords;
 
+  if (typeof obj.strict === "boolean") {
+    config.strict = obj.strict;
+  }
+
   return config;
 }
 

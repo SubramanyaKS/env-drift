@@ -54,8 +54,32 @@ export interface EnvDriftConfig {
   ignoreDirs?: string[];
   publicPrefixes?: string[];
   sensitiveKeywords?: string[];
+  strict?: boolean;
 }
 
 export interface AuditOptions extends EnvDriftConfig {
   rootDir?: string;
+}
+
+export interface EnvDiffResult {
+  fileA: string;
+  fileB: string;
+  fileAExists: boolean;
+  fileBExists: boolean;
+  onlyInA: string[];
+  onlyInB: string[];
+  inBoth: string[];
+  emptyInA: string[];
+  emptyInB: string[];
+}
+
+export interface WorkspaceAuditItem {
+  name: string;
+  path: string;
+  result: AuditResult;
+}
+
+export interface WorkspaceAuditResult {
+  rootDir: string;
+  workspaces: WorkspaceAuditItem[];
 }

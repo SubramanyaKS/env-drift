@@ -17,8 +17,9 @@ Runtime validators are great, but they require adding code and only fail *after*
 - **Unused / Dead vars** — Spot stale keys left behind in `.env` and `.env.example`.
 - **Public Secret Exposure** — Flags dangerous client-exposed names like `NEXT_PUBLIC_DB_PASSWORD` or `VITE_JWT_SECRET`.
 - **Real Secrets in `.env.example`** — Detects real API keys, tokens, JWTs, PEM private keys, and DB passwords accidentally committed to `.env.example`.
-- **Type Generation** — Auto-generate `env.d.ts` (`NodeJS.ProcessEnv` + `ImportMetaEnv`) with `--types`.
-- **CI & GitHub PR Annotations** — Drop `npx @subramanyaks/env-drift --ci --format github` into GitHub Actions to annotate PR diffs directly.
+- **Type & Zod Schema Generation** — Auto-generate `env.d.ts` (`--types`) and a starter Zod runtime validation schema `env.schema.ts` (`--schema`).
+- **Multi-Env Diff & Monorepos** — Compare `.env.staging` vs `.env.production` with `--diff` (without printing secret values) and audit all monorepo packages with `--workspaces`.
+- **CI & GitHub PR Annotations** — Drop `npx @subramanyaks/env-drift --ci --format github` into GitHub Actions (with optional `--strict`) to annotate PR diffs directly.
 
 ## Quick Start
 
@@ -61,7 +62,12 @@ Tip: Run with --sync to safely append missing keys to .env.example.
 | `--sync` | Safely append missing keys to `.env.example` as `KEY=` | `false` |
 | `--types` | Generate `env.d.ts` for detected env variables | `false` |
 | `--types-out <path>` | Custom output path for `--types` | `env.d.ts` |
+| `--schema` | Generate starter Zod runtime validation schema (`env.schema.ts`) | `false` |
+| `--schema-out <path>` | Custom output path for `--schema` | `env.schema.ts` |
+| `--diff <fileA> <fileB>` | Compare keys across two env files without printing secret values | `false` |
+| `--workspaces` | Audit all monorepo workspaces (`package.json` / `pnpm-workspace.yaml`) | `false` |
 | `--ci` | Exit with code `1` if missing vars or secret leaks are found (skips local `.env` check when `.env` is absent) | `false` |
+| `--strict` | In `--ci` mode, also fail on empty values, unused keys, and duplicate keys | `false` |
 | `--format <type>` | Output format: `text`, `json`, or `github` (GitHub Actions annotations) | `text` |
 | `--json` | Output structured JSON (`AuditResult`) — alias for `--format json` | `false` |
 | `-v, --version` | Print version | — |
@@ -76,8 +82,17 @@ npx @subramanyaks/env-drift --sync
 # Generate env.d.ts for TypeScript autocomplete
 npx @subramanyaks/env-drift --types
 
-# Run in CI (fails build on missing vars or public secret leaks)
-npx @subramanyaks/env-drift --ci
+# Generate a starter Zod runtime validation schema (env.schema.ts)
+npx @subramanyaks/env-drift --schema
+
+# Compare staging and production env files (keys only, never prints secrets)
+npx @subramanyaks/env-drift --diff .env.staging .env.production
+
+# Audit all packages in a monorepo
+npx @subramanyaks/env-drift --workspaces --ci
+
+# Run in CI (fails build on missing vars or secret leaks; add --strict to fail on warnings too)
+npx @subramanyaks/env-drift --ci --strict
 
 # Ignore specific platform variables
 npx @subramanyaks/env-drift --ignore VERCEL_URL,RAILWAY_ENVIRONMENT
@@ -103,7 +118,8 @@ You can persist options in `.envdriftrc.json` (or under an `"env-drift"` key in 
   "ignore": ["VERCEL_URL", "RAILWAY_ENVIRONMENT"],
   "ignoreDirs": ["generated"],
   "publicPrefixes": ["CUSTOM_PUBLIC_"],
-  "sensitiveKeywords": ["MASTER_KEY"]
+  "sensitiveKeywords": ["MASTER_KEY"],
+  "strict": false
 }
 ```
 
