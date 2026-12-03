@@ -5,6 +5,13 @@ All notable changes to `@subramanyaks/env-drift` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-03
+
+### Fixed
+- **Monorepo GitHub Actions annotations:** `--workspaces --format github` now prefixes annotated file paths with each workspace's repo-relative directory (e.g. `apps/api/src/index.ts`) so annotations map accurately to PR diffs.
+- **Per-workspace `exampleFile` config precedence:** `--workspaces` no longer overrides a workspace's own `.envdriftrc.json` `exampleFile` setting with the root `.env.example` default unless `--example` or root config explicitly sets it.
+- **`--diff --format github` output:** Added `formatDiffGitHubAnnotations()` so `--diff` with `--format github` emits native `::error` / `::warning` workflow commands instead of ANSI terminal output.
+
 ## [1.2.0] - 2026-12-02
 
 ### Added

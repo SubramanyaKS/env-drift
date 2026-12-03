@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import pc from "picocolors";
@@ -10,6 +10,7 @@ import { diffEnvFiles, hasDiffIssues } from "./diff.js";
 import { syncEnvExample } from "./envParser.js";
 import {
   formatAuditReport,
+  formatDiffGitHubAnnotations,
   formatDiffReport,
   formatGitHubAnnotations,
   formatWorkspaceReport,
@@ -122,10 +123,11 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
 
   const envFile =
     typeof values.env === "string" ? values.env : fileConfig.envFile;
-  const exampleFile =
+  const configuredExampleFile =
     typeof values.example === "string"
       ? values.example
-      : (fileConfig.exampleFile ?? ".env.example");
+      : fileConfig.exampleFile;
+  const exampleFile = configuredExampleFile ?? ".env.example";
   const strict = Boolean(values.strict || fileConfig.strict);
 
   const cliIgnore =
@@ -153,6 +155,11 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
 
     if (format === "json") {
       console.log(JSON.stringify(diffResult, null, 2));
+    } else if (format === "github") {
+      const annotations = formatDiffGitHubAnnotations(diffResult);
+      if (annotations) {
+        console.log(annotations);
+      }
     } else {
       console.log(formatDiffReport(diffResult));
     }
@@ -167,7 +174,7 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
   if (values.workspaces) {
     const wsResult = auditWorkspaces(rootDir, {
       envFile,
-      exampleFile,
+      exampleFile: configuredExampleFile,
       ignore: mergedIgnore.length > 0 ? mergedIgnore : undefined,
       ignoreDirs: fileConfig.ignoreDirs,
       publicPrefixes: fileConfig.publicPrefixes,
@@ -178,13 +185,15 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
       console.log(JSON.stringify(wsResult, null, 2));
     } else if (format === "github") {
       const blocks = wsResult.workspaces
-        .map((ws) =>
-          formatGitHubAnnotations(ws.result, {
+        .map((ws) => {
+          const relPrefix = relative(wsResult.rootDir, ws.path).replace(/\\/g, "/");
+          return formatGitHubAnnotations(ws.result, {
             envFile: envFile ?? ".env",
             exampleFile,
             ci: Boolean(values.ci),
-          })
-        )
+            filePrefix: relPrefix,
+          });
+        })
         .filter(Boolean);
       if (blocks.length > 0) {
         console.log(blocks.join("\n"));

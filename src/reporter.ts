@@ -203,16 +203,25 @@ function buildAnnotation(
   return `::${level} ${props.join(",")}::${escapeGitHubData(message)}`;
 }
 
+function prefixFile(file: string | undefined, prefix: string | undefined): string | undefined {
+  if (!file) return undefined;
+  if (!prefix) return file;
+  const cleanPrefix = prefix.replace(/\\/g, "/").replace(/\/+$/, "");
+  const cleanFile = file.replace(/\\/g, "/").replace(/^\/+/, "");
+  return cleanPrefix ? `${cleanPrefix}/${cleanFile}` : cleanFile;
+}
+
 /**
  * Formats an AuditResult as GitHub Actions workflow commands (`::error` / `::warning`)
  * so findings render inline on Pull Request diffs.
  */
 export function formatGitHubAnnotations(
   result: AuditResult,
-  options: { envFile?: string; exampleFile?: string; ci?: boolean } = {}
+  options: { envFile?: string; exampleFile?: string; ci?: boolean; filePrefix?: string } = {}
 ): string {
   const envFile = options.envFile ?? ".env";
   const exampleFile = options.exampleFile ?? ".env.example";
+  const filePrefix = options.filePrefix;
   const skipMissingInEnv = Boolean(options.ci && !result.envFileExists);
   const lines: string[] = [];
 
@@ -223,7 +232,7 @@ export function formatGitHubAnnotations(
         "error",
         "Public Secret Exposure",
         `${item.name} uses client-exposed prefix "${item.prefix}" with sensitive keyword "${item.matchedKeyword}"`,
-        firstRef?.file,
+        prefixFile(firstRef?.file, filePrefix),
         firstRef?.line
       )
     );
@@ -235,7 +244,7 @@ export function formatGitHubAnnotations(
         "error",
         `Secret Leak in ${exampleFile}`,
         `${leak.name} appears to contain a real secret (${leak.reason}). Replace it with an empty placeholder.`,
-        leak.file,
+        prefixFile(leak.file, filePrefix),
         leak.line
       )
     );
@@ -249,7 +258,7 @@ export function formatGitHubAnnotations(
           "error",
           `Missing in ${envFile}`,
           `Environment variable ${key} is referenced in code but missing in ${envFile}`,
-          firstRef?.file,
+          prefixFile(firstRef?.file, filePrefix),
           firstRef?.line
         )
       );
@@ -263,7 +272,7 @@ export function formatGitHubAnnotations(
         "error",
         `Missing in ${exampleFile}`,
         `Environment variable ${key} is referenced in code but missing in ${exampleFile}. Run \`env-drift --sync\` to update.`,
-        firstRef?.file,
+        prefixFile(firstRef?.file, filePrefix),
         firstRef?.line
       )
     );
@@ -276,7 +285,7 @@ export function formatGitHubAnnotations(
         "warning",
         `Empty Value in ${envFile}`,
         `Environment variable ${key} is defined in ${envFile} with an empty value`,
-        firstRef?.file,
+        prefixFile(firstRef?.file, filePrefix),
         firstRef?.line
       )
     );
@@ -288,7 +297,7 @@ export function formatGitHubAnnotations(
         "warning",
         `Unused in ${envFile}`,
         `Environment variable ${key} is defined in ${envFile} but not referenced in code`,
-        envFile
+        prefixFile(envFile, filePrefix)
       )
     );
   }
@@ -299,7 +308,7 @@ export function formatGitHubAnnotations(
         "warning",
         `Unused in ${exampleFile}`,
         `Environment variable ${key} is defined in ${exampleFile} but not referenced in code`,
-        exampleFile
+        prefixFile(exampleFile, filePrefix)
       )
     );
   }
@@ -310,7 +319,7 @@ export function formatGitHubAnnotations(
         "warning",
         `Duplicate Key in ${envFile}`,
         `Environment variable ${key} is defined multiple times in ${envFile}`,
-        envFile
+        prefixFile(envFile, filePrefix)
       )
     );
   }
@@ -321,7 +330,74 @@ export function formatGitHubAnnotations(
         "warning",
         `Duplicate Key in ${exampleFile}`,
         `Environment variable ${key} is defined multiple times in ${exampleFile}`,
-        exampleFile
+        prefixFile(exampleFile, filePrefix)
+      )
+    );
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Formats an EnvDiffResult as GitHub Actions workflow commands (`::error` / `::warning`).
+ */
+export function formatDiffGitHubAnnotations(diff: EnvDiffResult): string {
+  const lines: string[] = [];
+
+  if (!diff.fileAExists) {
+    lines.push(
+      buildAnnotation("error", "Missing Env File", `File not found: ${diff.fileA}`, diff.fileA)
+    );
+  }
+  if (!diff.fileBExists) {
+    lines.push(
+      buildAnnotation("error", "Missing Env File", `File not found: ${diff.fileB}`, diff.fileB)
+    );
+  }
+  if (!diff.fileAExists || !diff.fileBExists) {
+    return lines.join("\n");
+  }
+
+  for (const key of diff.onlyInA) {
+    lines.push(
+      buildAnnotation(
+        "error",
+        `Missing in ${diff.fileB}`,
+        `Key ${key} exists in ${diff.fileA} but is missing in ${diff.fileB}`,
+        diff.fileB
+      )
+    );
+  }
+
+  for (const key of diff.onlyInB) {
+    lines.push(
+      buildAnnotation(
+        "error",
+        `Missing in ${diff.fileA}`,
+        `Key ${key} exists in ${diff.fileB} but is missing in ${diff.fileA}`,
+        diff.fileA
+      )
+    );
+  }
+
+  for (const key of diff.emptyInA) {
+    lines.push(
+      buildAnnotation(
+        "warning",
+        `Empty Value in ${diff.fileA}`,
+        `Key ${key} has an empty value in ${diff.fileA}`,
+        diff.fileA
+      )
+    );
+  }
+
+  for (const key of diff.emptyInB) {
+    lines.push(
+      buildAnnotation(
+        "warning",
+        `Empty Value in ${diff.fileB}`,
+        `Key ${key} has an empty value in ${diff.fileB}`,
+        diff.fileB
       )
     );
   }

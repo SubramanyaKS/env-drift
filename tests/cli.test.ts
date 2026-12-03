@@ -203,4 +203,59 @@ describe("CLI end-to-end", () => {
     const code = runCli(["--dir", tempDir, "--workspaces", "--ci"]);
     expect(code).toBe(1);
   });
+
+  it("prefixes file paths with workspace dir in --workspaces --format github", () => {
+    writeFileSync(
+      join(tempDir, "package.json"),
+      JSON.stringify({ name: "mono", workspaces: ["apps/*"] })
+    );
+    mkdirSync(join(tempDir, "apps", "api", "src"), { recursive: true });
+    writeFileSync(join(tempDir, "apps", "api", "src", "index.ts"), "export const k = process.env.SECRET;\n");
+    writeFileSync(join(tempDir, "apps", "api", ".env.example"), "");
+
+    const code = runCli(["--dir", tempDir, "--workspaces", "--ci", "--format", "github"]);
+    expect(code).toBe(1);
+
+    const output = logSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
+    expect(output).toContain("::error file=apps/api/src/index.ts,line=1,title=Missing in .env.example::");
+  });
+
+  it("respects per-workspace exampleFile config when root does not override --example", () => {
+    writeFileSync(
+      join(tempDir, "package.json"),
+      JSON.stringify({ name: "mono", workspaces: ["apps/*"] })
+    );
+    mkdirSync(join(tempDir, "apps", "web", "src"), { recursive: true });
+    writeFileSync(
+      join(tempDir, "apps", "web", ".envdriftrc.json"),
+      JSON.stringify({ exampleFile: ".env.sample" })
+    );
+    writeFileSync(join(tempDir, "apps", "web", "src", "index.ts"), "export const k = process.env.WEB_KEY;\n");
+    writeFileSync(join(tempDir, "apps", "web", ".env.sample"), "WEB_KEY=\n");
+
+    const code = runCli(["--dir", tempDir, "--workspaces", "--ci"]);
+    expect(code).toBe(0);
+  });
+
+  it("outputs GitHub Actions annotations for --diff --format github", () => {
+    writeFileSync(join(tempDir, ".env.staging"), "A=1\nB=\n");
+    writeFileSync(join(tempDir, ".env.production"), "A=1\nC=3\n");
+
+    const code = runCli([
+      "--dir",
+      tempDir,
+      "--diff",
+      ".env.staging",
+      ".env.production",
+      "--ci",
+      "--format",
+      "github",
+    ]);
+    expect(code).toBe(1);
+
+    const output = logSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
+    expect(output).toContain("::error file=.env.production,title=Missing in .env.production::");
+    expect(output).toContain("::error file=.env.staging,title=Missing in .env.staging::");
+    expect(output).toContain("::warning file=.env.staging,title=Empty Value in .env.staging::");
+  });
 });

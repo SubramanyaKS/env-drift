@@ -19,6 +19,7 @@ export { generateZodSchema, inferZodRule, writeZodSchema } from "./schemagen.js"
 export { generateEnvTypes, writeEnvTypes } from "./typegen.js";
 export {
   formatAuditReport,
+  formatDiffGitHubAnnotations,
   formatDiffReport,
   formatGitHubAnnotations,
   formatWorkspaceReport,
