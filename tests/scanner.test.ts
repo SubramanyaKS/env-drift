@@ -123,4 +123,20 @@ const key = process.env.SECOND_KEY;
       { name: "SECOND_KEY", file: "src/regex.ts", line: 3, source: "process.env" },
     ]);
   });
+
+  it("respects directories listed in .gitignore", () => {
+    mkdirSync(join(tempDir, "src"), { recursive: true });
+    mkdirSync(join(tempDir, "storybook-static"), { recursive: true });
+
+    writeFileSync(join(tempDir, ".gitignore"), "# Build output\nstorybook-static/\n");
+    writeFileSync(join(tempDir, "src", "app.ts"), "export const a = process.env.REAL_KEY;\n");
+    writeFileSync(
+      join(tempDir, "storybook-static", "bundle.js"),
+      "process.env.IGNORED_STORYBOOK;\n"
+    );
+
+    const { scannedFiles, references } = scanFiles(tempDir);
+    expect(scannedFiles).toBe(1);
+    expect(references.map((r) => r.name)).toEqual(["REAL_KEY"]);
+  });
 });

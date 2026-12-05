@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 import type { EnvReference } from "./types.js";
 
@@ -274,6 +274,31 @@ export function extractEnvReferences(
 export interface ScanOptions {
   ignoreDirs?: string[];
   extensions?: string[];
+  respectGitignore?: boolean;
+}
+
+/**
+ * Extracts simple directory names from a project's `.gitignore` file.
+ */
+export function loadGitignoreDirs(rootDir: string): string[] {
+  const gitignorePath = join(rootDir, ".gitignore");
+  if (!existsSync(gitignorePath)) return [];
+
+  const content = readFileSync(gitignorePath, "utf-8");
+  const dirs: string[] = [];
+
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith("!")) continue;
+    // Skip wildcard globs or nested paths; keep simple directory/folder names
+    if (line.includes("*")) continue;
+    const cleaned = line.replace(/^\/+/, "").replace(/\/+$/, "");
+    if (cleaned && !cleaned.includes("/")) {
+      dirs.push(cleaned);
+    }
+  }
+
+  return dirs;
 }
 
 /**
@@ -283,9 +308,16 @@ export function scanFiles(
   rootDir: string,
   options: ScanOptions = {}
 ): { scannedFiles: number; references: EnvReference[] } {
-  const ignoreDirs = options.ignoreDirs
-    ? new Set(options.ignoreDirs)
-    : DEFAULT_IGNORE_DIRS;
+  const ignoreDirs = new Set(
+    options.ignoreDirs ? options.ignoreDirs : DEFAULT_IGNORE_DIRS
+  );
+
+  if (options.respectGitignore !== false) {
+    for (const dir of loadGitignoreDirs(rootDir)) {
+      ignoreDirs.add(dir);
+    }
+  }
+
   const extensions = options.extensions
     ? new Set(options.extensions)
     : DEFAULT_EXTENSIONS;
